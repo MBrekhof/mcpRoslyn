@@ -20,6 +20,9 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
     /// <summary>Test seam: awaited in each generation's warm-up after compilation, before the index builds.</summary>
     internal Func<Task>? BeforeIndexBuild { get; set; }
 
+    /// <summary>Test seam: awaited in each load before the solution opens — the load-side counterpart of <see cref="BeforeIndexBuild"/>.</summary>
+    internal Func<Task>? BeforeSolutionOpen { get; set; }
+
     /// <summary>
     /// ponytail: a query still running on a retired generation's solution when its workspace is
     /// disposed may fail. Reader tracking would close that; a grace period covers every query we
@@ -239,6 +242,10 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
     public int LoadedProjectCount => _solution?.Projects.Count() ?? 0;
     public Task WarmupTask => _current?.Warmup ?? Task.CompletedTask;
 
+    /// <summary>Completed by <see cref="LoadAsync"/> however it ends; it never faults, a failure is in <see cref="_startupFailure"/>.</summary>
+    private readonly TaskCompletionSource _startupLoad = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public Task StartupLoadTask => _startupLoad.Task;
+
     /// <summary>
     /// The current generation's load diagnostics. They belong to the generation, so a failed reload —
     /// which leaves the previous generation serving — also leaves its diagnostics (DIAG-002). A tool
@@ -262,6 +269,7 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
 
     public async Task<IndexedSolution> GetIndexedSolutionAsync(CancellationToken ct = default)
     {
+        await _startupLoad.Task.WaitAsync(ct);
         while (true)
         {
             var gen = _current ?? throw NotLoaded();
@@ -298,22 +306,28 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
     /// The startup load. A failure — an unresolvable global.json SDK pin, no solution found — is recorded, not
     /// thrown: thrown from the host's StartAsync it ended the process, and the client saw only "Connection closed"
     /// (WS-008). The server stays up, tools answer WORKSPACE_NOT_LOADED with the cause, reload_workspace recovers.
+    /// It runs in the background while the server already answers <c>initialize</c>: every other entry point waits
+    /// for <see cref="StartupLoadTask"/>, which this completes however it ends (#6).
     /// </summary>
     public async Task LoadAsync(CancellationToken ct = default)
     {
-        await _gate.WaitAsync(ct);
         try
         {
-            if (options.MSBuildFailure is { } msBuildFailure) throw msBuildFailure;
-            var path = options.SolutionPath ?? throw NoSolutionFound();
-            await LoadUnsafeAsync(path, ct);
+            await _gate.WaitAsync(ct);
+            try
+            {
+                if (options.MSBuildFailure is { } msBuildFailure) throw msBuildFailure;
+                var path = options.SolutionPath ?? throw NoSolutionFound();
+                await LoadUnsafeAsync(path, ct);
+            }
+            catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
+            {
+                log.LogError(ex, "Loading the solution failed; tools will report WORKSPACE_NOT_LOADED until reload_workspace succeeds");
+                _startupFailure = ex;
+            }
+            finally { _gate.Release(); }
         }
-        catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested))
-        {
-            log.LogError(ex, "Loading the solution failed; tools will report WORKSPACE_NOT_LOADED until reload_workspace succeeds");
-            _startupFailure = ex;
-        }
-        finally { _gate.Release(); }
+        finally { _startupLoad.TrySetResult(); } // after the gate is released, so a waiting call finds it free
     }
 
     private static FileNotFoundException NoSolutionFound() => new(
@@ -326,6 +340,7 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
 
     public async Task<WorkspaceLoad> ReloadAsync(string? solutionPath = null, CancellationToken ct = default)
     {
+        await _startupLoad.Task.WaitAsync(ct);
         await _gate.WaitAsync(ct);
         try
         {
@@ -356,6 +371,7 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
 
     public async Task<Solution> GetFreshSolutionAsync(CancellationToken ct = default)
     {
+        await _startupLoad.Task.WaitAsync(ct);
         await _gate.WaitAsync(ct);
         try { return await RefreshUnsafeAsync(ct); }
         finally { _gate.Release(); }
@@ -363,6 +379,7 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
 
     public async Task<LoadedSolution> GetFreshSolutionWithDiagnosticsAsync(CancellationToken ct = default)
     {
+        await _startupLoad.Task.WaitAsync(ct);
         await _gate.WaitAsync(ct);
         try
         {
@@ -513,6 +530,7 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
         var mtimes = new Dictionary<DocumentId, DateTime>();
         try
         {
+            if (BeforeSolutionOpen is { } hook) await hook();
             solution = await gen.Workspace.OpenSolutionAsync(gen.SolutionPath, cancellationToken: ct);
             log.LogInformation("Loaded {ProjectCount} projects in {Elapsed} ms from {Path}",
                 solution.Projects.Count(), sw.ElapsedMilliseconds, gen.SolutionPath);

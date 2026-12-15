@@ -35,6 +35,13 @@ public interface IWorkspaceService
     Task WarmupTask { get; }
 
     /// <summary>
+    /// Completes when the startup <see cref="LoadAsync"/> has ended — loaded, failed or cancelled. It never faults:
+    /// a failure is what <c>WORKSPACE_NOT_LOADED</c> reports (WS-008). Every other entry point waits for it, so a call
+    /// made while the solution is still loading answers once it has loaded instead of failing (#6).
+    /// </summary>
+    Task StartupLoadTask { get; }
+
+    /// <summary>
     /// MSBuildWorkspace diagnostics raised while loading the current workspace generation — typically
     /// projects that failed to evaluate (missing SDK, missing referenced csproj, etc.). A successful
     /// reload replaces them; a failed reload leaves the previous generation's diagnostics in place.

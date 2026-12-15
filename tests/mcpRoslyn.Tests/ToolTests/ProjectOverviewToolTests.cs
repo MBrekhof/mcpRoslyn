@@ -1,6 +1,9 @@
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using mcpRoslyn.Options;
 using mcpRoslyn.Tests.TestHelpers;
 using mcpRoslyn.Tools;
+using mcpRoslyn.Workspace;
 using NUnit.Framework;
 
 namespace mcpRoslyn.Tests.ToolTests;
@@ -18,6 +21,36 @@ public sealed class ProjectOverviewToolTests
         result.Result!.Projects.Should().HaveCount(4);
         result.Result.Projects.Select(p => p.Name)
             .Should().BeEquivalentTo(new[] { "TestLib", "TestApp", "TestWeb", "TestTests" });
+    }
+
+    [Test]
+    public async Task A_call_during_the_startup_load_answers_without_a_reload_warning()
+    {
+        // The call waits for the startup load, so LoadCount moves from 0 to 1 while it runs; that is not a reload.
+        await using var workspace = new WorkspaceService(
+            new McpRoslynOptions { SolutionPath = FixturePaths.TestSolutionPath }, NullLogger<WorkspaceService>.Instance);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        workspace.BeforeSolutionOpen = () => release.Task;
+        var tool = new ProjectOverviewTool(workspace, NullLogger<ProjectOverviewTool>.Instance);
+
+        try
+        {
+            var load = workspace.LoadAsync();
+            var call = tool.InvokeAsync();
+            await Task.Delay(500);
+            call.IsCompleted.Should().BeFalse("the solution is held unopened");
+
+            release.SetResult();
+            await load;
+            var result = await call;
+            result.Error.Should().BeNull();
+            result.Result!.Projects.Should().HaveCount(4);
+            result.Warnings.Should().BeNull();
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 
     [Test]

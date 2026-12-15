@@ -5,6 +5,7 @@ measurements are in [`SESSION_HANDOFF.md`](SESSION_HANDOFF.md), and open work is
 
 ## Unreleased (after v1.4.0)
 
+- **#6** `initialize` answers before the solution has loaded, so a large solution no longer exceeds the client's connect timeout; the first tool call waits for the load instead.
 - **WS-008** The server degrades instead of dying when the solution or SDK fails to load: a `global.json` pinning an uninstalled SDK falls back to the SDK next to the exe, and every tool answers `WORKSPACE_NOT_LOADED` with the cause until `reload_workspace` recovers.
 - **WS-009** Orphaned server processes after Codex reviews are the Codex plugin broker's lifecycle; no server change.
 

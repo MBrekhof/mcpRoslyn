@@ -194,6 +194,7 @@ internal sealed class DiagnosticTestWorkspace(
     public Task<Solution> GetFreshSolutionAsync(CancellationToken ct = default) => Task.FromResult(solution);
     public int LoadedProjectCount => solution.ProjectIds.Count;
     public Task WarmupTask => Task.CompletedTask;
+    public Task StartupLoadTask => Task.CompletedTask;
     public IReadOnlyList<mcpRoslyn.Contracts.WorkspaceLoadDiagnostic> Diagnostics => diagnostics ?? [];
     public IReadOnlyList<string> StaleReasons => [];
     public int LoadCount => 1;

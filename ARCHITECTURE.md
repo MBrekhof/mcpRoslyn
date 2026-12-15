@@ -13,15 +13,15 @@ Claude Code  ──stdio JSON-RPC──►  mcpRoslyn.exe
                                     └─ Roslyn (MSBuildWorkspace, Solution, Compilation, SemanticModel)
 ```
 
-One process per Claude Code session, spawned via `mcp.json`. Solution loaded once at startup; kept live for the session.
+One process per Claude Code session, spawned via `mcp.json`. Solution loaded once at startup, in the background; kept live for the session.
 
 ## Process lifecycle
 
 1. `MSBuildLocator.RegisterDefaults()` **first**, before any `Microsoft.CodeAnalysis.*` type is touched (otherwise MSBuild assembly resolution fails).
 2. Parse args: `--solution <path>` (optional — falls back to walking up from CWD for `*.sln`/`*.slnx`); `--log-level <Debug|Info|Warning|Error>`.
 3. DI host built; `IWorkspaceService` registered as singleton.
-4. `WorkspaceLoaderHostedService` triggers eager `WorkspaceService.LoadAsync` — if loading fails (missing SDK pin, no solution found, bad `--solution`), the failure is recorded and tools answer `WORKSPACE_NOT_LOADED` naming the cause until `reload_workspace` recovers (WS-008).
-5. MCP SDK takes over stdio.
+4. MCP SDK takes over stdio.
+5. `WorkspaceLoaderHostedService` (a `BackgroundService`) starts `WorkspaceService.LoadAsync` without blocking the host, so the MCP SDK answers `initialize` while the solution loads; every tool call waits for that load (`StartupLoadTask`) and then answers, or reports `WORKSPACE_NOT_LOADED` naming the cause — missing SDK pin, no solution found, bad `--solution` — until `reload_workspace` recovers (WS-008, #6).
 
 stdout is reserved for MCP frames. All logging goes to **stderr** via `ILogger` (`LogToStandardErrorThreshold = LogLevel.Trace`). A rogue `Console.WriteLine` anywhere will corrupt the protocol stream.
 

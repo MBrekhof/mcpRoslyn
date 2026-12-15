@@ -93,8 +93,10 @@ static McpRoslynOptions ParseArgs(string[] args)
     return new McpRoslynOptions { SolutionPath = solution, LogLevel = logLevel, LogFile = logFile };
 }
 
-internal sealed class WorkspaceLoaderHostedService(IWorkspaceService ws) : IHostedService
+// A BackgroundService, not an IHostedService whose StartAsync loads: the host awaits every StartAsync in turn, so the
+// MCP stdio transport only started reading once the whole solution had loaded and `initialize` outlived the client's
+// connect timeout on a large solution (#6). Since .NET 10 all of ExecuteAsync runs in the background.
+internal sealed class WorkspaceLoaderHostedService(IWorkspaceService ws) : BackgroundService
 {
-    public Task StartAsync(CancellationToken ct) => ws.LoadAsync(ct);
-    public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => ws.LoadAsync(stoppingToken);
 }
