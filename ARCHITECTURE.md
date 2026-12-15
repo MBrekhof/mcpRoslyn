@@ -18,7 +18,7 @@ One process per Claude Code session, spawned via `mcp.json`. Solution loaded onc
 ## Process lifecycle
 
 1. `MSBuildLocator.RegisterDefaults()` **first**, before any `Microsoft.CodeAnalysis.*` type is touched (otherwise MSBuild assembly resolution fails).
-2. Parse args: `--solution <path>` (optional — falls back to walking up from CWD for `*.sln`/`*.slnx`); `--log-level <Debug|Info|Warning|Error>`.
+2. Parse args: `--solution <path>` (optional — falls back to walking up from CWD for `*.sln`/`*.slnx`); `--log-level <Debug|Info|Warning|Error>`; `--unity-packages <Load|Skip>`, `--unity-include <glob>` and `--unity-exclude <glob>` (repeatable; Unity solutions only, #6).
 3. DI host built; `IWorkspaceService` registered as singleton.
 4. `WorkspaceLoaderHostedService` triggers eager `WorkspaceService.LoadAsync` — if loading fails (missing SDK pin, no solution found, bad `--solution`), the failure is recorded and tools answer `WORKSPACE_NOT_LOADED` naming the cause until `reload_workspace` recovers (WS-008).
 5. MCP SDK takes over stdio.
@@ -37,6 +37,8 @@ State:
 Indexed tools go through `GetIndexedSolutionAsync`, which waits for the current generation's warm-up (IDX-002) and returns the refreshed solution together with that same generation's indexes, re-targeting a successor if a reload lands mid-wait — so a tool never pairs one load's solution with another's index. The first indexed query after start or reload blocks until the index is built instead of answering from a partial one, and a failed build surfaces as `INDEX_UNAVAILABLE`. A disposed service disposes every generation, including retired ones still in their grace period. The `SymbolIndex` / `InvocationIndex` properties return the possibly-unfinished index and exist for tests.
 
 Which solution (WS-005): `--solution`, else `SolutionDiscovery` — nearest enclosing directory upward first, then breadth-first downward; within one directory the solution declaring the most C#/VB projects wins (whole-line `.sln` declarations matched by shape, solution folders excluded by type GUID; `.slnx` `Project` paths by extension), then `.sln` before `.slnx`, then name. Declared projects only, not the reference closure. Each generation records the full path it opened (`IWorkspaceService.SolutionPath`); `reload_workspace(solutionPath)` switches to another full `.sln`/`.slnx` path (`SOLUTION_NOT_FOUND` for a relative, missing or non-solution path, checked before any load), and a plain reload re-evaluates the path being served.
+
+Which of its projects (#6): with `--unity-packages Skip` in a Unity project, `UnityProjects.Select` keeps the declared `.csproj` files with a `Compile` source that is own code — under `Assets\` or matching `--unity-include`, never under `Library\PackageCache`, and not matching `--unity-exclude`, which wins — and the load opens a temporary `.slnf` naming them; Roslyn loads their project references with them, and the generation still reports the `.slnx` as its solution. The loads that skipped projects carry one `SkippedUnityPackages` load diagnostic.
 
 Per-call refresh (`GetFreshSolutionAsync`): walk every known `Document`, compare disk mtime to cache (any difference counts, so a file restored with an older timestamp is a change — IDX-004), `WithDocumentText` for changed files only, then hand the changed ids and the new solution to both indexes in one `Invalidate` call. Untouched files reuse existing syntax trees and semantic data. Typical cost: 5–15 ms when nothing changed; +5–20 ms per changed file.
 

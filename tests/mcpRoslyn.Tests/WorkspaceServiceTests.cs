@@ -476,4 +476,135 @@ public class WorkspaceServiceTests
         await indexed.Should().ThrowAsync<WorkspaceNotLoadedException>();
         sut.SolutionPath.Should().BeEmpty();
     }
+
+    // ---- --unity-packages Skip (#6), against a fake Unity layout that loads without Unity ----
+
+    private static string NewUnityRoot() => Directory.CreateTempSubdirectory("mcpRoslyn-unityws-").FullName;
+
+    private static string[] ProjectNames(Microsoft.CodeAnalysis.Solution solution)
+        => solution.Projects.Select(p => p.Name).Order().ToArray();
+
+    private static string[] LeftOverFilters(string solutionDirectory)
+        => Directory.GetFiles(solutionDirectory, "*.slnf").Concat(Directory.GetFiles(Path.GetTempPath(), "mcpRoslyn-*.slnf")).ToArray();
+
+    private static McpRoslynOptions SkipOptions(string root, params string[] includes) => new()
+    {
+        SolutionPath = FakeUnityProject.Slnx(root),
+        UnityPackages = UnityPackages.Skip,
+        UnityIncludes = includes,
+    };
+
+    [Test]
+    public async Task Skip_loads_own_code_and_what_it_references()
+    {
+        var root = NewUnityRoot();
+        try
+        {
+            FakeUnityProject.Write(root);
+            await using var sut = new WorkspaceService(SkipOptions(root), NullLogger<WorkspaceService>.Instance);
+
+            await sut.LoadAsync();
+            var solution = await sut.GetFreshSolutionAsync();
+
+            ProjectNames(solution).Should().Equal("A", "Game");
+            sut.LoadedProjectCount.Should().Be(2);
+            solution.FilePath.Should().Be(FakeUnityProject.Slnx(root));
+            sut.SolutionPath.Should().Be(FakeUnityProject.Slnx(root));
+            sut.Diagnostics.Should().ContainSingle(d => d.Kind == "SkippedUnityPackages")
+                .Which.Message.Should().Contain("2 of the 4 projects").And.Contain("Game.slnx");
+            LeftOverFilters(root).Should().BeEmpty("the solution filter is temporary");
+            await sut.WarmupTask;
+            (await sut.GetIndexedSolutionAsync()).Solution.Projects.Single(p => p.Name == "Game")
+                .GetCompilationAsync().Result!.GetDiagnostics().Should().NotContain(d => d.Severity == Microsoft.CodeAnalysis.DiagnosticSeverity.Error,
+                    "what Game compiles against is loaded with it");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Test]
+    public async Task An_included_package_loads_with_own_code()
+    {
+        var root = NewUnityRoot();
+        try
+        {
+            FakeUnityProject.Write(root);
+            await using var sut = new WorkspaceService(SkipOptions(root, "Packages/c/**"), NullLogger<WorkspaceService>.Instance);
+
+            await sut.LoadAsync();
+
+            ProjectNames(await sut.GetFreshSolutionAsync()).Should().Equal("A", "C", "Game");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Test]
+    public async Task The_options_do_nothing_outside_a_Unity_project()
+    {
+        await using var sut = new WorkspaceService(
+            new McpRoslynOptions { SolutionPath = FixturePaths.TestSolutionPath, UnityPackages = UnityPackages.Skip },
+            NullLogger<WorkspaceService>.Instance);
+
+        await sut.LoadAsync();
+
+        sut.LoadedProjectCount.Should().Be(4);
+        sut.Diagnostics.Should().NotContain(d => d.Kind == "SkippedUnityPackages");
+    }
+
+    [Test]
+    public async Task A_filter_that_leaves_nothing_fails_the_load_instead_of_loading_everything()
+    {
+        // An empty project list in a solution filter means no filter, so loading it would load the whole solution.
+        var onlyPackages = NewUnityRoot();
+        var serving = NewUnityRoot();
+        try
+        {
+            FakeUnityProject.WriteOnlyPackages(onlyPackages);
+            await using var startup = new WorkspaceService(SkipOptions(onlyPackages), NullLogger<WorkspaceService>.Instance);
+            await startup.LoadAsync();
+            var refresh = () => startup.GetFreshSolutionAsync();
+            (await refresh.Should().ThrowAsync<WorkspaceNotLoadedException>())
+                .WithMessage("*No project of*Game.slnx*is left to load*--unity-include*--unity-exclude*");
+            LeftOverFilters(onlyPackages).Should().BeEmpty();
+
+            FakeUnityProject.Write(serving);
+            await using var sut = new WorkspaceService(SkipOptions(serving), NullLogger<WorkspaceService>.Instance);
+            await sut.LoadAsync();
+            var reload = () => sut.ReloadAsync(FakeUnityProject.Slnx(onlyPackages));
+            (await reload.Should().ThrowAsync<InvalidOperationException>()).WithMessage("*is left to load*");
+            sut.LoadedProjectCount.Should().Be(2, "the serving generation keeps serving");
+            sut.SolutionPath.Should().Be(FakeUnityProject.Slnx(serving));
+        }
+        finally
+        {
+            Directory.Delete(onlyPackages, recursive: true);
+            Directory.Delete(serving, recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task A_reload_classifies_again()
+    {
+        var root = NewUnityRoot();
+        try
+        {
+            FakeUnityProject.Write(root);
+            await using var sut = new WorkspaceService(SkipOptions(root), NullLogger<WorkspaceService>.Instance);
+            await sut.LoadAsync();
+            sut.LoadedProjectCount.Should().Be(2);
+
+            FakeUnityProject.WriteProject(root, @"Assets\Added.csproj", ["Added.cs"]);
+            FakeUnityProject.WriteSource(root, @"Assets\Added.cs", "public class Added { }");
+            FakeUnityProject.WriteSlnx(root, @"Assets\Game.csproj", @"Assets\Added.csproj",
+                @"Library\PackageCache\a@1\A.csproj", @"Library\PackageCache\b@1\B.csproj", @"Packages\c\C.csproj");
+            File.SetLastWriteTimeUtc(FakeUnityProject.Slnx(root), DateTime.UtcNow.AddSeconds(5));
+            sut.StaleReasons.Should().Contain(r => r.Contains("Game.slnx changed"));
+
+            var reload = await sut.ReloadAsync();
+
+            reload.ProjectCount.Should().Be(3);
+            ProjectNames(await sut.GetFreshSolutionAsync()).Should().Equal("A", "Added", "Game");
+            reload.Diagnostics.Should().ContainSingle(d => d.Kind == "SkippedUnityPackages").Which.Message.Should().Contain("3 of the 5 projects");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
 }

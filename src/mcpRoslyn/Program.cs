@@ -67,6 +67,9 @@ static McpRoslynOptions ParseArgs(string[] args)
     string? solution = null;
     string? logFile = null;
     var logLevel = LogLevel.Information;
+    var unityPackages = UnityPackages.Load;
+    var unityIncludes = new List<string>();
+    var unityExcludes = new List<string>();
 
     for (int i = 0; i < args.Length; i++)
     {
@@ -82,6 +85,16 @@ static McpRoslynOptions ParseArgs(string[] args)
             case "--log-file" when i + 1 < args.Length:
                 logFile = args[++i];
                 break;
+            case "--unity-packages" when i + 1 < args.Length:
+                if (Enum.TryParse<UnityPackages>(args[++i], true, out var packages))
+                    unityPackages = packages;
+                break;
+            case "--unity-include" when i + 1 < args.Length:
+                unityIncludes.Add(args[++i]);
+                break;
+            case "--unity-exclude" when i + 1 < args.Length:
+                unityExcludes.Add(args[++i]);
+                break;
         }
     }
 
@@ -90,7 +103,11 @@ static McpRoslynOptions ParseArgs(string[] args)
     if (string.IsNullOrWhiteSpace(solution))
         solution = SolutionDiscovery.Discover(Environment.CurrentDirectory);
 
-    return new McpRoslynOptions { SolutionPath = solution, LogLevel = logLevel, LogFile = logFile };
+    return new McpRoslynOptions
+    {
+        SolutionPath = solution, LogLevel = logLevel, LogFile = logFile,
+        UnityPackages = unityPackages, UnityIncludes = unityIncludes, UnityExcludes = unityExcludes,
+    };
 }
 
 internal sealed class WorkspaceLoaderHostedService(IWorkspaceService ws) : IHostedService

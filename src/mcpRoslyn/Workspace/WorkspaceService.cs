@@ -491,6 +491,27 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
         }
     }
 
+    /// <summary>
+    /// Opens only <paramref name="projects"/> of the generation's solution, through a temporary solution filter that
+    /// Roslyn reads itself: it loads the named projects and what they reference, and the solution it reports is still
+    /// the filtered one's — the .sln/.slnx. The filter lives in the temp directory, so it never shows up in the user's
+    /// repository or wakes the staleness watcher (#6).
+    /// </summary>
+    private static async Task<Solution> OpenFilteredAsync(Generation gen, IReadOnlyList<string> projects, CancellationToken ct)
+    {
+        var filter = Path.Combine(Path.GetTempPath(), $"mcpRoslyn-{Guid.NewGuid():N}.slnf");
+        try
+        {
+            await File.WriteAllTextAsync(filter,
+                System.Text.Json.JsonSerializer.Serialize(new { solution = new { path = gen.SolutionPath, projects } }), ct);
+            return await gen.Workspace.OpenSolutionAsync(filter, cancellationToken: ct);
+        }
+        finally
+        {
+            try { File.Delete(filter); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
     private async Task LoadUnsafeAsync(string solutionPath, CancellationToken ct)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -513,13 +534,30 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
         var mtimes = new Dictionary<DocumentId, DateTime>();
         try
         {
-            solution = await gen.Workspace.OpenSolutionAsync(gen.SolutionPath, cancellationToken: ct);
+            var selected = UnityProjects.Select(gen.SolutionPath, options, out var declared);
+            if (selected is { Count: 0 })
+                throw new InvalidOperationException(
+                    $"No project of {gen.SolutionPath} is left to load: no source is under Assets\\ or matches --unity-include, " +
+                    "or every one matches --unity-exclude");
+            if (selected is not null)
+                log.LogInformation("--unity-packages Skip: loading {Selected} of the {Declared} projects declared; include {Includes}, exclude {Excludes}",
+                    selected.Count, declared, options.UnityIncludes, options.UnityExcludes);
+            solution = selected is null
+                ? await gen.Workspace.OpenSolutionAsync(gen.SolutionPath, cancellationToken: ct)
+                : await OpenFilteredAsync(gen, selected, ct);
             log.LogInformation("Loaded {ProjectCount} projects in {Elapsed} ms from {Path}",
                 solution.Projects.Count(), sw.ElapsedMilliseconds, gen.SolutionPath);
 
             // Has to happen here, not in the handler: diagnostics arrive during the load, before there
             // is a project list to check them against (WS-004).
             ReclassifyLoadedProjectDiagnostics(gen, solution);
+
+            // One diagnostic per load, not one per skipped project: a Unity game would carry dozens into every answer.
+            if (selected is not null && solution.Projects.Count() < declared)
+                lock (gen.Diagnostics)
+                    gen.Diagnostics.Add(new WorkspaceLoadDiagnostic("SkippedUnityPackages",
+                        $"Loaded {solution.Projects.Count()} of the {declared} projects {Path.GetFileName(gen.SolutionPath)} declares " +
+                        "(--unity-packages Skip); package projects that loaded code references loaded with it."));
 
             foreach (var doc in solution.Projects.SelectMany(p => p.Documents))
             {

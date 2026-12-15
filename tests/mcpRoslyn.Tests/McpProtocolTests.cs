@@ -88,6 +88,25 @@ public sealed class McpProtocolTests
         Text(overview).Should().Contain("WORKSPACE_NOT_LOADED").And.Contain(Path.GetFileName(missing));
     }
 
+    [Test]
+    public async Task Unity_packages_skip_over_stdio()
+    {
+        // The one test that runs ParseArgs: the value is case-insensitive and --unity-include is read.
+        var dir = Directory.CreateTempSubdirectory("mcpRoslyn-unity-").FullName;
+        try
+        {
+            FakeUnityProject.Write(dir);
+            await using var client = await StartAsync(["--unity-packages", "skip", "--unity-include", "Packages/c/**"], workingDirectory: dir);
+
+            var overview = await CallAsync(client, "project_overview");
+
+            overview.IsError.Should().NotBe(true, Text(overview));
+            Text(overview).Should().Contain("Game").And.Contain("\"A\"").And.Contain("\"C\"").And.NotContain("\"B\"")
+                .And.Contain("SkippedUnityPackages");
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     /// <summary>After the cause is fixed: a reload succeeds, then an ordinary, an indexed and a diagnostics call answer.</summary>
     private static async Task AssertRecoversAsync(McpClient client)
     {
