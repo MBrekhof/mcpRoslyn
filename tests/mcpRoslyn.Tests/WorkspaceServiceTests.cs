@@ -1,3 +1,4 @@
+using System.Globalization;
 using FluentAssertions;
 using Microsoft.Build.Locator;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -190,11 +191,17 @@ public class WorkspaceServiceTests
         WorkspaceService.Reclassify(esproj, loaded).Kind.Should().Be("SkippedUnsupportedProject");
     }
 
-    [Test]
-    public async Task Project_with_no_Roslyn_language_is_classified_not_reported_as_a_failure()
+    [TestCase("en-US")]
+    [TestCase("tr-TR")]
+    [TestCase("de-DE")]
+    [TestCase("cs-CZ")]
+    public async Task Project_with_no_Roslyn_language_is_classified_not_reported_as_a_failure(string uiCulture)
     {
         // A polyglot solution (.esproj/.njsproj/.sqlproj) always trips WorkspaceFailed. That is
         // expected, so it gets its own kind instead of reading as a broken solution (TOOL-006).
+        // Roslyn words that failure by the UI culture, so the classifier has to hold under non-English ones.
+        var previousUiCulture = CultureInfo.CurrentUICulture;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(uiCulture);
         var tempDir = Path.Combine(Path.GetTempPath(), $"mcpRoslyn-polyglot-{Guid.NewGuid()}");
         Directory.CreateDirectory(tempDir);
         try
@@ -216,6 +223,7 @@ public class WorkspaceServiceTests
         }
         finally
         {
+            CultureInfo.CurrentUICulture = previousUiCulture;
             if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
         }
     }

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.MSBuild;
 using Microsoft.Extensions.Logging;
@@ -513,7 +514,12 @@ public sealed class WorkspaceService(McpRoslynOptions options, ILogger<Workspace
         var mtimes = new Dictionary<DocumentId, DateTime>();
         try
         {
-            solution = await gen.Workspace.OpenSolutionAsync(gen.SolutionPath, cancellationToken: ct);
+            // Roslyn words its load failures by the UI culture, and IsUnsupportedProjectLanguage and
+            // ExtractProjectName match the English text. Load under English so a localized OS classifies the same.
+            var previousUiCulture = CultureInfo.CurrentUICulture;
+            CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("en");
+            try { solution = await gen.Workspace.OpenSolutionAsync(gen.SolutionPath, cancellationToken: ct); }
+            finally { CultureInfo.CurrentUICulture = previousUiCulture; }
             log.LogInformation("Loaded {ProjectCount} projects in {Elapsed} ms from {Path}",
                 solution.Projects.Count(), sw.ElapsedMilliseconds, gen.SolutionPath);
 

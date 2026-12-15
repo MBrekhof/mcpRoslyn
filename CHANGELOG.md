@@ -7,6 +7,7 @@ measurements are in [`SESSION_HANDOFF.md`](SESSION_HANDOFF.md), and open work is
 
 - **WS-008** The server degrades instead of dying when the solution or SDK fails to load: a `global.json` pinning an uninstalled SDK falls back to the SDK next to the exe, and every tool answers `WORKSPACE_NOT_LOADED` with the cause until `reload_workspace` recovers.
 - **WS-009** Orphaned server processes after Codex reviews are the Codex plugin broker's lifecycle; no server change.
+- **#7** Unsupported-project diagnostics (`SkippedUnsupportedProject`) are classified under non-English UI cultures too (Turkish, German, Czech …): the solution load runs under the English UI culture.
 
 ## v1.4.0 (2026-09-13)
 
