@@ -11,10 +11,11 @@
 
 MCP server exposing C# symbol-level navigation (find-references, goto-definition, find-implementations, semantic-search, rename, etc.) to AI coding agents. Wraps Roslyn's `MSBuildWorkspace` and serves over stdio.
 
-**Status:** v1.4, tagged `v1.4.0`. 20 tools plus `echo`, 239 tests. Measured timings are in [`docs/acceptance/`](docs/acceptance/), the v1 design in [`docs/plans/2026-05-15-mcproslyn-design.md`](docs/plans/2026-05-15-mcproslyn-design.md), the architecture summary in [`ARCHITECTURE.md`](ARCHITECTURE.md), and open work on the ContextBoard project `mcpRoslyn` (board-only since 2026-10-03; `list_cards`).
+**Status:** v1.4, tagged `v1.4.0`. 20 tools plus `echo`, 246 tests. Measured timings are in [`docs/acceptance/`](docs/acceptance/), the v1 design in [`docs/plans/2026-05-15-mcproslyn-design.md`](docs/plans/2026-05-15-mcproslyn-design.md), the architecture summary in [`ARCHITECTURE.md`](ARCHITECTURE.md), and open work on the ContextBoard project `mcpRoslyn` (board-only since 2026-10-03; `list_cards`).
 
-## Latest sessions (2026-09-22, 2026-09-23, 2026-10-20)
+## Latest sessions (2026-09-22, 2026-09-23, 2026-10-20, 2026-12-15)
 
+- `initialize` answers before the solution has loaded, so a large solution no longer exceeds the client's connect timeout (Claude Code's default is 30 s; a 120-project Unity solution took 31–44 s). The load runs in the background and the first tool call waits for it (#6).
 - Repository review & bug-fix sweep (2026-10-20): `find_dead_code_candidates` no longer flags explicit interface implementations or private helpers they reach (`TOOL-015`); `find_callers` seeds the target symbol into `seen` and deduplicates multiple call sites in one caller body (`TOOL-016`); `reload_workspace` checks `MSBuildFailure` before touching the workspace (`WS-010`); `find_callees` walks both halves of partial methods (`TOOL-017`); `SymbolIndex.Refresh` expands the dirty document walk when a file newly joins an existing partial symbol (`IDX-006`); `analyze_symbol` and `find_derived_types` deduplicate multi-reference and partial-declaration results (`TOOL-018`); removed sync-over-async in `ComputeConfidence` and build warning in `AcceptanceTests` (`TOOL-019`).
 - The server no longer dies at startup when `global.json` pins an uninstalled SDK, no solution is found, or `--solution` is wrong: it stays up, every tool answers `WORKSPACE_NOT_LOADED` naming the cause, and `reload_workspace` recovers (WS-008).
 - Orphaned `mcpRoslyn.exe` processes after Codex reviews traced to the Codex plugin's broker lifecycle, not this server; closed without code (WS-009).
@@ -117,7 +118,7 @@ Useful when a project contains multiple `.sln` files and you want to force a spe
 |---|---|---|
 | `--solution <path>` | No | Path to a `.sln` or `.slnx`. When omitted, mcpRoslyn walks up from CWD, then searches down into subfolders, looking for one. |
 | `--log-level <level>` | No | `Debug`, `Information` (default), `Warning`, `Error`. |
-| `--log-file <path>` | No | Tee `ILogger` output to a file (append mode). Useful because Claude Code only surfaces MCP stderr during the `initialize` handler — anything after that (warm-up timings, per-tool diagnostics) is otherwise lost. |
+| `--log-file <path>` | No | Tee `ILogger` output to a file (append mode). Useful because Claude Code only surfaces MCP stderr during the `initialize` handler, which now answers before the solution has loaded (#6), so load timings and MSBuild warnings only reach this file. |
 
 ## Building
 

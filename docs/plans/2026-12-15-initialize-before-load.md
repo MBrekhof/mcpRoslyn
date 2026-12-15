@@ -1,8 +1,8 @@
-# #N: answer `initialize` before the solution loads
+# #6: answer `initialize` before the solution loads
 
 Target path in the repo: `docs/plans/2026-12-15-initialize-before-load.md`.
 
-**Issue:** #N. **Measured (2026-12-11..15, published exe `198dd72`, Unity 6000.6 project, `Game.slnx`, 120
+**Issue:** #6. **Measured (2026-12-11..15, published exe `198dd72`, Unity 6000.6 project, `Game.slnx`, 120
 projects):** `initialize` answers after 31–44 s. Claude Code's MCP connect timeout (`MCP_TIMEOUT`) defaults to
 30 000 ms, so the client gives up first and the server shows as failed (`MCP server mcpRoslyn connection timed out
 after 30000ms`). `MSBuildWorkspace.OpenSolutionAsync` on the same solution, outside the server, takes 20.2–21.2 s
@@ -50,7 +50,7 @@ state that every tool reports; this change lets the server be in that state whil
    /// <summary>
    /// Completes when the startup <see cref="LoadAsync"/> has ended — loaded, failed or cancelled. It never faults:
    /// a failure is what <c>WORKSPACE_NOT_LOADED</c> reports (WS-008). Every other entry point waits for it, so a call
-   /// made while the solution is still loading answers once it has loaded instead of failing (#N).
+   /// made while the solution is still loading answers once it has loaded instead of failing (#6).
    /// </summary>
    Task StartupLoadTask { get; }
    ```
@@ -125,15 +125,15 @@ step 4 to do anyway.
 ## Docs
 
 - README "CLI arguments", `--log-file` row: "... only surfaces MCP stderr during the `initialize` handler, which now
-  answers before the solution has loaded (#N), so load timings and MSBuild warnings only reach this file."
+  answers before the solution has loaded (#6), so load timings and MSBuild warnings only reach this file."
 - README "Status" test count; a "Latest sessions" line.
 - `ARCHITECTURE.md` "Process lifecycle" step 4: "`WorkspaceLoaderHostedService` (a `BackgroundService`) starts
   `WorkspaceService.LoadAsync` without blocking the host, so the MCP SDK answers `initialize` while the solution
   loads; every tool call waits for that load (`StartupLoadTask`) and then answers, or reports `WORKSPACE_NOT_LOADED`
-  naming the cause (WS-008, #N)." Step 5 moves before step 4. Line 16, "Solution loaded once at startup", gets
+  naming the cause (WS-008, #6)." Step 5 moves before step 4. Line 16, "Solution loaded once at startup", gets
   "in the background".
-- `docs/plans/2026-05-15-mcproslyn-design.md:281`, after the `WORKSPACE_NOT_LOADED` line: "*(Superseded by #N: the
+- `docs/plans/2026-05-15-mcproslyn-design.md:281`, after the `WORKSPACE_NOT_LOADED` line: "*(Superseded by #6: the
   load now runs in the background after `initialize`, and tools wait for it; this code now means the load failed.)*"
-- `CHANGELOG.md`, under `## Unreleased (after v1.4.0)`: "- **#N** `initialize` answers before the solution has
+- `CHANGELOG.md`, under `## Unreleased (after v1.4.0)`: "- **#6** `initialize` answers before the solution has
   loaded, so a large solution no longer exceeds the client's connect timeout; the first tool call waits for the
   load instead."

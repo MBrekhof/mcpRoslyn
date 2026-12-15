@@ -441,6 +441,7 @@ public class WorkspaceServiceTests
 
         var refresh = () => sut.GetFreshSolutionAsync();
         (await refresh.Should().ThrowAsync<WorkspaceNotLoadedException>()).Which.Message.Should().Be("Workspace not loaded.");
+        sut.StartupLoadTask.IsCompletedSuccessfully.Should().BeTrue("a cancelled startup still ends the wait for the calls that follow it");
     }
 
     [Test]
@@ -475,5 +476,154 @@ public class WorkspaceServiceTests
         var indexed = () => sut.GetIndexedSolutionAsync();
         await indexed.Should().ThrowAsync<WorkspaceNotLoadedException>();
         sut.SolutionPath.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task Calls_made_during_the_startup_load_wait_for_it()
+    {
+        // The server answers `initialize` while the solution loads, so a tool call can arrive mid-load: it must
+        // wait for the load instead of failing, whichever entry point it takes.
+        await using var sut = new WorkspaceService(
+            new McpRoslynOptions { SolutionPath = FixturePaths.TestSolutionPath }, NullLogger<WorkspaceService>.Instance);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sut.BeforeSolutionOpen = () => release.Task;
+
+        try
+        {
+            var load = sut.LoadAsync();
+            var fresh = sut.GetFreshSolutionAsync();
+            var withDiagnostics = sut.GetFreshSolutionWithDiagnosticsAsync();
+            var indexed = sut.GetIndexedSolutionAsync();
+            await Task.Delay(500);
+            fresh.IsCompleted.Should().BeFalse("the solution is held unopened, so the call must still be waiting for it");
+            withDiagnostics.IsCompleted.Should().BeFalse();
+            indexed.IsCompleted.Should().BeFalse();
+
+            release.SetResult();
+            await load;
+            (await fresh).Projects.Should().HaveCount(4);
+            (await withDiagnostics).Solution.Projects.Should().HaveCount(4);
+            (await indexed).Solution.Projects.Should().HaveCount(4);
+        }
+        finally
+        {
+            release.TrySetResult(); // the hook ignores cancellation: a failed assertion must not hang disposal
+        }
+    }
+
+    [Test]
+    public async Task A_call_waiting_for_the_startup_load_honours_its_cancellation()
+    {
+        await using var sut = new WorkspaceService(
+            new McpRoslynOptions { SolutionPath = FixturePaths.TestSolutionPath }, NullLogger<WorkspaceService>.Instance);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sut.BeforeSolutionOpen = () => release.Task;
+
+        try
+        {
+            var load = sut.LoadAsync();
+            using var cts = new CancellationTokenSource();
+            var waiting = sut.GetFreshSolutionAsync(cts.Token);
+            await Task.Delay(200);
+            waiting.IsCompleted.Should().BeFalse();
+
+            cts.Cancel();
+            var wait = () => waiting;
+            await wait.Should().ThrowAsync<OperationCanceledException>();
+
+            release.SetResult();
+            await load;
+            sut.LoadedProjectCount.Should().Be(4, "cancelling one waiting call does not touch the load");
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
+    public async Task A_startup_load_that_fails_answers_its_waiting_calls_with_the_cause()
+    {
+        // WS-008 without the wait: the same WORKSPACE_NOT_LOADED naming the path, for a call that arrived mid-load.
+        var missing = Path.Combine(Path.GetTempPath(), $"mcpRoslyn-missing-{Guid.NewGuid():N}.sln");
+        await using var sut = new WorkspaceService(
+            new McpRoslynOptions { SolutionPath = missing }, NullLogger<WorkspaceService>.Instance);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sut.BeforeSolutionOpen = () => release.Task;
+
+        try
+        {
+            var load = sut.LoadAsync();
+            var waiting = sut.GetFreshSolutionAsync();
+            await Task.Delay(200);
+            waiting.IsCompleted.Should().BeFalse();
+
+            release.SetResult();
+            await load;
+            var wait = () => waiting;
+            (await wait.Should().ThrowAsync<WorkspaceNotLoadedException>()).Which.Message
+                .Should().Contain("failed at startup").And.Contain(Path.GetFileName(missing));
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
+    public async Task A_reload_during_the_startup_load_runs_after_it()
+    {
+        await using var sut = new WorkspaceService(
+            new McpRoslynOptions { SolutionPath = FixturePaths.TestSolutionPath }, NullLogger<WorkspaceService>.Instance);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sut.BeforeSolutionOpen = () => release.Task;
+
+        try
+        {
+            var load = sut.LoadAsync();
+            var reload = sut.ReloadAsync();
+            await Task.Delay(500);
+            reload.IsCompleted.Should().BeFalse("the startup load is still running, so the reload waits for it");
+            sut.LoadCount.Should().Be(0);
+
+            release.SetResult();
+            await load;
+            var loaded = await reload;
+            loaded.ProjectCount.Should().Be(4);
+            sut.LoadCount.Should().Be(2, "the startup load and the reload each published a generation");
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+    }
+
+    [Test]
+    public async Task The_loader_hosted_service_returns_before_the_load_finishes()
+    {
+        // The host starts hosted services one after another; the MCP transport only starts reading once this one has
+        // started, so its StartAsync must not wait for the solution.
+        await using var sut = new WorkspaceService(
+            new McpRoslynOptions { SolutionPath = FixturePaths.TestSolutionPath }, NullLogger<WorkspaceService>.Instance);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        sut.BeforeSolutionOpen = () => release.Task;
+        var service = new WorkspaceLoaderHostedService(sut);
+
+        try
+        {
+            await service.StartAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30));
+            sut.StartupLoadTask.IsCompleted.Should().BeFalse("the solution is held unopened");
+
+            // Stopping cancels the load's token; releasing the hook lets the load see it.
+            var stop = service.StopAsync(CancellationToken.None);
+            release.SetResult();
+            await stop.WaitAsync(TimeSpan.FromSeconds(30));
+            await sut.StartupLoadTask.WaitAsync(TimeSpan.FromSeconds(30));
+            sut.LoadedProjectCount.Should().Be(0);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
     }
 }

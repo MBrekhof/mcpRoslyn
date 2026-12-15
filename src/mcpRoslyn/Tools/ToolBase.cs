@@ -42,6 +42,8 @@ internal abstract class ToolBase(IWorkspaceService workspace, ILogger logger)
         CancellationToken ct,
         bool reloadsWorkspace = false) where T : class
     {
+        // A call that waits for the startup load must not see LoadCount move from 0 to 1 and report a reload (#6).
+        await workspace.StartupLoadTask.WaitAsync(ct);
         var loadsBefore = workspace.LoadCount;
         var result = await ExecuteCoreAsync(body, ct);
         if (result.Error is not null) ToolCallOutcome.MarkFailed();

@@ -30,6 +30,18 @@ public sealed class McpProtocolTests
     }
 
     [Test]
+    public async Task The_first_tool_call_after_initialize_waits_for_the_load()
+    {
+        // The server answers `initialize` before the solution has loaded, so the first call usually lands mid-load.
+        // Over stdio this can't show that `initialize` didn't wait — the hosted-service test covers that.
+        await using var client = await StartAsync(["--solution", FixturePaths.TestSolutionPath]);
+
+        var overview = await CallAsync(client, "project_overview");
+        overview.IsError.Should().NotBe(true, Text(overview));
+        Text(overview).Should().Contain("TestLib").And.Contain("TestWeb").And.NotContain("\"warnings\"");
+    }
+
+    [Test]
     public async Task An_unresolvable_sdk_pin_leaves_the_server_up_and_reload_recovers_once_fixed()
     {
         // WS-008: a global.json pinning an SDK that is not installed made the startup load throw, the host

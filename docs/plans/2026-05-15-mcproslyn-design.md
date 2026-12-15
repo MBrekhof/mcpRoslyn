@@ -279,6 +279,7 @@ Three layers:
 ### Error codes
 
 - `WORKSPACE_NOT_LOADED` — startup hasn't completed (rare; eager load makes this nearly impossible)
+  *(Superseded by #6: the load now runs in the background after `initialize`, and tools wait for it; this code now means the load failed.)*
 - `FILE_NOT_IN_WORKSPACE` — caller passed a `filePath` outside the loaded solution
 - `SYMBOL_NOT_FOUND` — position doesn't resolve to a symbol
 - `POSITION_INVALID` — line/column out of bounds for the file
