@@ -5,6 +5,7 @@ measurements are in [`SESSION_HANDOFF.md`](SESSION_HANDOFF.md), and open work is
 
 ## Unreleased (after v1.4.0)
 
+- **#6** `--unity-packages Skip` loads only a Unity project's own code (`Assets\`, plus `--unity-include` globs) and the packages it references, and `--unity-exclude` leaves out code such as third-party assets: 120 → 31 projects and ~21 s → ~7.5 s on a Unity 6 game.
 - **WS-008** The server degrades instead of dying when the solution or SDK fails to load: a `global.json` pinning an uninstalled SDK falls back to the SDK next to the exe, and every tool answers `WORKSPACE_NOT_LOADED` with the cause until `reload_workspace` recovers.
 - **WS-009** Orphaned server processes after Codex reviews are the Codex plugin broker's lifecycle; no server change.
 

@@ -95,25 +95,38 @@ public static class SolutionDiscovery
     private const string SolutionFolderTypeGuid = "2150E333-8FDC-42A3-9474-1A3956D46DE8";
 
     /// <summary>
+    /// The projects a solution declares, as written in it — solution folders, malformed lines and non-project
+    /// entries excluded, whatever the project's extension. MSBuild trims each .sln line before recognising a
+    /// declaration, so indented ones count. Throws what reading the file throws.
+    /// </summary>
+    internal static IReadOnlyList<string> ProjectPaths(FileInfo solution)
+    {
+        var text = File.ReadAllText(solution.FullName);
+        var paths = solution.Extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase)
+            ? System.Xml.Linq.XDocument.Parse(text).Descendants("Project").Select(p => (string?)p.Attribute("Path"))
+            : text.Split('\n')
+                .Select(line => SlnProjectDeclaration.Match(line.Trim()))
+                .Where(m => m.Success && !m.Groups[1].Value.Equals(SolutionFolderTypeGuid, StringComparison.OrdinalIgnoreCase))
+                .Select(m => (string?)m.Groups[2].Value);
+        return paths.OfType<string>().Select(path => path.Trim()).ToList();
+    }
+
+    /// <summary>Whether a declared project path is one the workspace can load: a C# or VB project.</summary>
+    internal static bool IsLoadableProject(string path)
+        => Path.GetExtension(path) is { } extension
+           && (extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
+               || extension.Equals(".vbproj", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
     /// The C#/VB projects a solution declares — what the workspace can load; solution folders, malformed lines and
-    /// .esproj/.sqlproj entries don't count. MSBuild trims each .sln line before recognising a declaration, so
-    /// indented ones count. ponytail: declared projects, not the project-reference closure — a lean solution whose
-    /// projects reference others still scores only its own.
+    /// .esproj/.sqlproj entries don't count. ponytail: declared projects, not the project-reference closure — a lean
+    /// solution whose projects reference others still scores only its own.
     /// </summary>
     internal static int ProjectCount(FileInfo solution)
     {
         try
         {
-            var text = File.ReadAllText(solution.FullName);
-            var paths = solution.Extension.Equals(".slnx", StringComparison.OrdinalIgnoreCase)
-                ? System.Xml.Linq.XDocument.Parse(text).Descendants("Project").Select(p => (string?)p.Attribute("Path"))
-                : text.Split('\n')
-                    .Select(line => SlnProjectDeclaration.Match(line.Trim()))
-                    .Where(m => m.Success && !m.Groups[1].Value.Equals(SolutionFolderTypeGuid, StringComparison.OrdinalIgnoreCase))
-                    .Select(m => (string?)m.Groups[2].Value);
-            return paths.Count(path => Path.GetExtension(path?.Trim()) is { } extension
-                                       && (extension.Equals(".csproj", StringComparison.OrdinalIgnoreCase)
-                                           || extension.Equals(".vbproj", StringComparison.OrdinalIgnoreCase)));
+            return ProjectPaths(solution).Count(IsLoadableProject);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Xml.XmlException)
         {

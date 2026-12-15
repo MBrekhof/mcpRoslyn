@@ -11,10 +11,11 @@
 
 MCP server exposing C# symbol-level navigation (find-references, goto-definition, find-implementations, semantic-search, rename, etc.) to AI coding agents. Wraps Roslyn's `MSBuildWorkspace` and serves over stdio.
 
-**Status:** v1.4, tagged `v1.4.0`. 20 tools plus `echo`, 239 tests. Measured timings are in [`docs/acceptance/`](docs/acceptance/), the v1 design in [`docs/plans/2026-05-15-mcproslyn-design.md`](docs/plans/2026-05-15-mcproslyn-design.md), the architecture summary in [`ARCHITECTURE.md`](ARCHITECTURE.md), and open work on the ContextBoard project `mcpRoslyn` (board-only since 2026-10-03; `list_cards`).
+**Status:** v1.4, tagged `v1.4.0`. 20 tools plus `echo`, 258 tests. Measured timings are in [`docs/acceptance/`](docs/acceptance/), the v1 design in [`docs/plans/2026-05-15-mcproslyn-design.md`](docs/plans/2026-05-15-mcproslyn-design.md), the architecture summary in [`ARCHITECTURE.md`](ARCHITECTURE.md), and open work on the ContextBoard project `mcpRoslyn` (board-only since 2026-10-03; `list_cards`).
 
-## Latest sessions (2026-09-22, 2026-09-23, 2026-10-20)
+## Latest sessions (2026-09-22, 2026-09-23, 2026-10-20, 2026-12-15)
 
+- `--unity-packages Skip` loads only a Unity project's own code and what it references: 120 → 31 projects and ~21 s → ~7.5 s on a Unity 6 game (#6).
 - Repository review & bug-fix sweep (2026-10-20): `find_dead_code_candidates` no longer flags explicit interface implementations or private helpers they reach (`TOOL-015`); `find_callers` seeds the target symbol into `seen` and deduplicates multiple call sites in one caller body (`TOOL-016`); `reload_workspace` checks `MSBuildFailure` before touching the workspace (`WS-010`); `find_callees` walks both halves of partial methods (`TOOL-017`); `SymbolIndex.Refresh` expands the dirty document walk when a file newly joins an existing partial symbol (`IDX-006`); `analyze_symbol` and `find_derived_types` deduplicate multi-reference and partial-declaration results (`TOOL-018`); removed sync-over-async in `ComputeConfidence` and build warning in `AcceptanceTests` (`TOOL-019`).
 - The server no longer dies at startup when `global.json` pins an uninstalled SDK, no solution is found, or `--solution` is wrong: it stays up, every tool answers `WORKSPACE_NOT_LOADED` naming the cause, and `reload_workspace` recovers (WS-008).
 - Orphaned `mcpRoslyn.exe` processes after Codex reviews traced to the Codex plugin's broker lifecycle, not this server; closed without code (WS-009).
@@ -64,13 +65,14 @@ Findings are filtered against the things a reference scan can't see on its own: 
 
 ### Workspace diagnostics
 
-`reload_workspace` and `project_overview` return `WorkspaceLoadDiagnostic { Kind, Message, ProjectName }`. `Kind` distinguishes three situations that MSBuild reports through one channel:
+`reload_workspace` and `project_overview` return `WorkspaceLoadDiagnostic { Kind, Message, ProjectName }`. `Kind` distinguishes three situations that MSBuild reports through one channel, and one the server adds itself:
 
 | Kind | Meaning |
 |---|---|
 | `Failure` | The project genuinely did not load. |
 | `ProjectLoadedWithWarnings` | It loaded fine; MSBuild grumbled about package pruning, a vulnerability advisory, etc. |
 | `SkippedUnsupportedProject` | Not a C#/VB project (`.esproj`, `.sqlproj`, …). Expected in a polyglot solution. |
+| `SkippedUnityPackages` | `--unity-packages Skip` left projects of a Unity solution unloaded; the message says how many. |
 
 ### Stale workspace warnings
 
@@ -96,6 +98,19 @@ Register once:
 
 mcpRoslyn discovers the solution by first walking **up** from Claude Code's CWD looking for `*.sln` or `*.slnx` (the closest enclosing solution wins). If none is found up the tree, it then searches **down** (breadth-first, skipping `bin`/`obj`/`node_modules`/`packages` and dot-directories) so a solution nested in a subfolder like `src/` is still found — the shallowest match wins. When one directory holds several (a lean and a full solution side by side), the one declaring the most C#/VB projects wins, then `.sln` before `.slnx`, then name. `project_overview` shows which solution is loaded; to switch mid-session, call `reload_workspace` with `solutionPath` set to the full path of another `.sln`/`.slnx`.
 
+A Unity project's solution lists every package as a project, and most of them are not code you navigate. To load only your own code (under `Assets\`) and what it references, add `--unity-packages Skip`; `--unity-include` names packages of your own that should load too. The flags do nothing in a solution that is not a Unity project, so they can stay in this user-level registration:
+
+```json
+{
+  "mcpServers": {
+    "mcpRoslyn": {
+      "command": "c:\\projects\\mcpRoslyn\\bin\\publish\\mcpRoslyn.exe",
+      "args": ["--unity-packages", "Skip", "--unity-include", "C:/MyPackages/**"]
+    }
+  }
+}
+```
+
 ### Per-project (`.mcp.json` in the project root) — pin to one solution
 
 Useful when a project contains multiple `.sln` files and you want to force a specific one:
@@ -118,6 +133,9 @@ Useful when a project contains multiple `.sln` files and you want to force a spe
 | `--solution <path>` | No | Path to a `.sln` or `.slnx`. When omitted, mcpRoslyn walks up from CWD, then searches down into subfolders, looking for one. |
 | `--log-level <level>` | No | `Debug`, `Information` (default), `Warning`, `Error`. |
 | `--log-file <path>` | No | Tee `ILogger` output to a file (append mode). Useful because Claude Code only surfaces MCP stderr during the `initialize` handler — anything after that (warm-up timings, per-tool diagnostics) is otherwise lost. |
+| `--unity-packages <mode>` | No | In a Unity project (`ProjectSettings\ProjectVersion.txt` and `Assets\` beside the solution): `Load` (default) loads every project; `Skip` loads only own code — projects with a source under `Assets\` or matching `--unity-include` — plus the projects it references. Ignored in other solutions, so it can go in a user-level registration. |
+| `--unity-include <glob>` | No | With `--unity-packages Skip`, sources that are own code too, e.g. your own embedded or `file:` packages (`C:/MyPackages/**`). A full path, or relative to the Unity project root. Never matches `Library\PackageCache`. Repeatable. |
+| `--unity-exclude <glob>` | No | With `--unity-packages Skip`, sources that are not own code, even under `Assets\` or matching `--unity-include` (e.g. `Assets/ThirdParty/**`); a project with no source left is not loaded. Repeatable. |
 
 ## Building
 

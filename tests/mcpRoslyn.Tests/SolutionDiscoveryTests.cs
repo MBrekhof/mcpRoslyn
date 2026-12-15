@@ -161,6 +161,21 @@ public class SolutionDiscoveryTests
         SolutionDiscovery.ProjectCount(new FileInfo(slnx)).Should().Be(2);
     }
 
+    [Test]
+    public void ProjectPaths_returns_the_declared_paths_as_written()
+    {
+        var sln = Path.Combine(_root, "Paths.sln");
+        File.WriteAllText(sln, SlnWith(2) +
+            "Project(\"{2150E333-8FDC-42A3-9474-1A3956D46DE8}\") = \"src\", \"src\", \"{33333333-3333-3333-3333-333333333333}\"\nEndProject\n" +
+            "Project(\"{54A90642-561A-4BB1-A94E-469ADEE60C69}\") = \"web\", \"web\\web.esproj\", \"{66666666-6666-6666-6666-666666666666}\"\nEndProject\n");
+        SolutionDiscovery.ProjectPaths(new FileInfo(sln)).Should().Equal(@"P0\P0.csproj", @"P1\P1.csproj", @"web\web.esproj");
+
+        var slnx = Path.Combine(_root, "Paths.slnx");
+        File.WriteAllText(slnx,
+            "<Solution><Folder Name=\"/src/\"><Project Path=\"a/a.csproj\" /></Folder><Project Path=\" b/b.csproj \" /></Solution>");
+        SolutionDiscovery.ProjectPaths(new FileInfo(slnx)).Should().Equal("a/a.csproj", "b/b.csproj");
+    }
+
     private static string SlnWith(int projects) =>
         "Microsoft Visual Studio Solution File, Format Version 12.00\n" + string.Concat(Enumerable.Range(0, projects).Select(i =>
             $"Project(\"{{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}}\") = \"P{i}\", \"P{i}\\P{i}.csproj\", \"{{{Guid.NewGuid()}}}\"\nEndProject\n"));

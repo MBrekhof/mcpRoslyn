@@ -1,8 +1,8 @@
-# #N: `--unity-packages Skip`, load a Unity project's own code and what it references
+# #6: `--unity-packages Skip`, load a Unity project's own code and what it references
 
 Target path in the repo: `docs/plans/2026-12-15-unity-packages.md`.
 
-**Issue:** #N. **Measured (2026-12-15, Roslyn 5.3.0 / `MSBuildWorkspace` outside the server, warm machine, each
+**Issue:** #6. **Measured (2026-12-15, Roslyn 5.3.0 / `MSBuildWorkspace` outside the server, warm machine, each
 run a fresh process):** Unity writes one `.csproj` per assembly, packages included, all into the solution it
 generates. `Game.slnx` (Unity 6000.6) declares 120 projects. In 113 of them every `Compile` item is under
 `Library\PackageCache\`; the user's own code is 7 projects, all under `Assets\`.
@@ -22,25 +22,25 @@ Agents working in a Unity project navigate their own code, which is what is unde
 else's code even when they can be edited. That covers an embedded package under `Packages\` and a local `file:`
 package elsewhere on disk: either may be a third-party package taken in to patch. Packages are two thirds of the
 load and two thirds of the warm-up, and in this project the load alone is over the client's 30 s connect timeout
-(see the other #N plan). Code of one's own that lives in packages comes back in by an explicit pattern.
+(see `2026-12-15-initialize-before-load.md`). Code of one's own that lives in packages comes back in by an explicit pattern.
 
 ## Change
 
 1. **Options.** `McpRoslynOptions` gains
 
    ```csharp
-   /// <summary>Whether a Unity solution loads its package projects, or only own code and what it references (#N).</summary>
+   /// <summary>Whether a Unity solution loads its package projects, or only own code and what it references (#6).</summary>
    public UnityPackages UnityPackages { get; init; } = UnityPackages.Load;
-   /// <summary>Globs naming package sources that are own code too; full paths, or relative to the Unity project root (#N).</summary>
+   /// <summary>Globs naming package sources that are own code too; full paths, or relative to the Unity project root (#6).</summary>
    public IReadOnlyList<string> UnityIncludes { get; init; } = [];
-   /// <summary>Globs naming sources that are not own code, even under Assets\ or matching an include (#N).</summary>
+   /// <summary>Globs naming sources that are not own code, even under Assets\ or matching an include (#6).</summary>
    public IReadOnlyList<string> UnityExcludes { get; init; } = [];
    ```
 
    and, in the same file:
 
    ```csharp
-   /// <summary>What a Unity solution does with its package projects (#N).</summary>
+   /// <summary>What a Unity solution does with its package projects (#6).</summary>
    public enum UnityPackages
    {
        /// <summary>Loads every project in the solution — what happens without the flag.</summary>
@@ -73,7 +73,7 @@ load and two thirds of the warm-up, and in this project the load alone is over t
 
    ```csharp
    /// <summary>
-   /// The projects of a Unity solution to load (#N), or null when every project loads: --unity-packages is Load,
+   /// The projects of a Unity solution to load (#6), or null when every project loads: --unity-packages is Load,
    /// or the solution's directory is not a Unity project.
    /// </summary>
    internal static IReadOnlyList<string>? Select(string solutionPath, McpRoslynOptions options, out int declared)
@@ -222,12 +222,12 @@ load and two thirds of the warm-up, and in this project the load alone is over t
 - README "Wiring into Claude Code": one example with
   `"args": ["--unity-packages", "Skip", "--unity-include", "C:/MyPackages/**"]`. README "Status" test count; a "Latest
   sessions" line.
-- `ARCHITECTURE.md` "Which solution (WS-005)" paragraph, a sentence after it: "Which of its projects (#N): with
+- `ARCHITECTURE.md` "Which solution (WS-005)" paragraph, a sentence after it: "Which of its projects (#6): with
   `--unity-packages Skip` in a Unity project, `UnityProjects.Select` keeps the declared `.csproj` files with a
   `Compile` source that is own code — under `Assets\` or matching `--unity-include`, never under
   `Library\PackageCache`, and not matching `--unity-exclude`, which wins — and the load opens a temporary `.slnf`
   naming them; Roslyn loads their project references with them, and the generation still reports the `.slnx` as its
   solution." "Process lifecycle" step 2 lists the new arguments. The `Kind` list gains `SkippedUnityPackages`.
-- `CHANGELOG.md`, under `## Unreleased (after v1.4.0)`: "- **#N** `--unity-packages Skip` loads only a Unity
+- `CHANGELOG.md`, under `## Unreleased (after v1.4.0)`: "- **#6** `--unity-packages Skip` loads only a Unity
   project's own code (`Assets\`, plus `--unity-include` globs) and the packages it references, and `--unity-exclude`
   leaves out code such as third-party assets: 120 → 31 projects and ~21 s → ~7.5 s on a Unity 6 game."
